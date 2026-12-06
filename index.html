@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>星光陨落 · 圣诞树</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #050814; font-family: sans-serif; }
+  .tip { position: absolute; bottom: 20px; width: 100%; text-align: center; color: #ffd27a; font-size: 14px; opacity: 0.8; pointer-events: none; z-index: 10; }
+  #err { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #050814; color: #fff; align-items: center; justify-content: center; z-index: 999; }
+</style>
+</head>
+<body>
+<div class="tip">星光陨落 · 祝圣诞快乐</div>
+<div id="err">页面加载失败，请检查网络或刷新重试</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+const isMobile = ('ontouchstart' in window) || innerWidth < 768;
+const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- 基础场景 ---------- */
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x050814, 0.035);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 100);
+camera.position.set(0, 6, 14);
+
+const renderer = new THREE.WebGLRenderer({ antialias: !isMobile, alpha: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, isMobile ? 1.5 : 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(0, 4, 0);
+controls.minDistance = 8;
+controls.maxDistance = 25;
+controls.maxPolarAngle = Math.PI / 2 + 0.1;
+
+/* ---------- 灯光 ---------- */
+scene.add(new THREE.AmbientLight(0x223355, 0.6));
+const dirLight = new THREE.DirectionalLight(0xffeebb, 1.2);
+dirLight.position.set(5, 10, 7);
+scene.add(dirLight);
+
+/* ---------- 圣诞树（粒子树冠） ---------- */
+const treeGroup = new THREE.Group();
+scene.add(treeGroup);
+
+const particleCount = isMobile ? 2200 : 4200;
+const positions = new Float32Array(particleCount * 3);
+const colors = new Float32Array(particleCount * 3);
+const sizes = new Float32Array(particleCount);
+
+const colorGreen = new THREE.Color(0x0a8a3a);
+const colorDark = new THREE.Color(0x054a1c);
+const colorGold = new THREE.Color(0xffd257);
+
+let idx = 0;
+for(let i=0; i<particleCount; i++){
+  // 锥形分布
+  const h = Math.random() * 10;
+  const radius = (10 - h) * 0.45 * (0.8 + Math.random()*0.4);
+  const angle = Math.random() * Math.PI * 2;
+  
+  positions[i*3] = Math.cos(angle) * radius;
+  positions[i*3+1] = h;
+  positions[i*3+2] = Math.sin(angle) * radius;
+  
+  // 颜色混合
+  const mix = Math.random();
+  if(mix > 0.92) {
+    colors[i*3] = colorGold.r; colors[i*3+1] = colorGold.g; colors[i*3+2] = colorGold.b;
+  } else {
+    const c = colorGreen.clone().lerp(colorDark, Math.random());
+    colors[i*3] = c.r; colors[i*3+1] = c.g; colors[i*3+2] = c.b;
+  }
+  sizes[i] = isMobile ? (Math.random()*0.12+0.06) : (Math.random()*0.15+0.08);
+}
+
+const treeGeo = new THREE.BufferGeometry();
+treeGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+treeGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+treeGeo.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+
+const treeMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 } },
+  vertexShader: `
+    attribute float size;
+    varying vec3 vColor;
+    uniform float uTime;
+    void main() {
+      vColor = color;
+      vec3 pos = position;
+      // 轻微呼吸动画
+      pos.x += sin(uTime*2.0 + position.y*0.5) * 0.02;
+      pos.z += cos(uTime*1.5 + position.y*0.5) * 0.02;
+      
+      vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+      gl_PointSize = size * (300.0 / -mvPosition.z);
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  `,
+  fragmentShader: `
+    varying vec3 vColor;
+    void main() {
+      vec2 uv = gl_PointCoord - 0.5;
+      float d = length(uv);
+      if(d > 0.5) discard;
+      float alpha = smoothstep(0.5, 0.2, d);
+      gl_FragColor = vec4(vColor, alpha);
+    }
+  `,
+  vertexColors: true,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending
+});
+
+const tree = new THREE.Points(treeGeo, treeMat);
+treeGroup.add(tree);
+
+/* ---------- 树干 ---------- */
+const trunk = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.3, 0.5, 1.5, 8),
+  new THREE.MeshBasicMaterial({ color: 0x3d2314 })
+);
+trunk.position.y = -0.75;
+treeGroup.add(trunk);
+
+/* ---------- 树顶星星 ---------- */
+const starShape = new THREE.Shape();
+const outer = 0.6, inner = 0.25;
+for(let i=0; i<10; i++){
+  const r = i%2===0 ? outer : inner;
+  const a = (i/10) * Math.PI * 2 - Math.PI/2;
+  if(i===0) starShape.moveTo(Math.cos(a)*r, Math.sin(a)*r);
+  else starShape.lineTo(Math.cos(a)*r, Math.sin(a)*r);
+}
+const starGeo = new THREE.ExtrudeGeometry(starShape, { depth: 0.06, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06, bevelSegments: 2 });
+const star = new THREE.Mesh(starGeo, new THREE.MeshBasicMaterial({ color: 0xffd257 }));
+star.position.y = 10.5;
+star.scale.set(0.8, 0.8, 0.8);
+treeGroup.add(star);
+scene.add(new THREE.PointLight(0xffd27a, 12, 18, 2));
+
+/* ---------- 地面 ---------- */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(15, 32),
+  new THREE.MeshBasicMaterial({ color: 0x0a1020 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -1.5;
+scene.add(ground);
+
+/* ---------- 飘雪 ---------- */
+const S = isMobile ? 280 : 700;
+const sp = new Float32Array(S*3);
+for(let i=0; i<S; i++){
+  sp[i*3] = (Math.random()-0.5)*44;
+  sp[i*3+1] = Math.random()*30;
+  sp[i*3+2] = (Math.random()-0.5)*44;
+}
+const sg = new THREE.BufferGeometry();
+sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+const snow = new THREE.Points(sg, new THREE.PointsMaterial({
+  color: 0xffffff, size: 0.13, transparent: true, opacity: 0.85, depthWrite: false
+}));
+scene.add(snow);
+
+/* ---------- 辉光后期 ---------- */
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(
+  new THREE.Vector2(innerWidth, innerHeight),
+  1.15, 0.55, 0.18
+);
+composer.addPass(bloom);
+
+/* ---------- 循环动画 ---------- */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  treeMat.uniforms.uTime.value += dt;
+  
+  if(!reduce) {
+    treeGroup.rotation.y += dt * 0.12;
+    star.rotation.y += dt * 0.9;
+  }
+
+  // 雪花下落
+  const p = sg.attributes.position.array;
+  for(let i=0; i<S; i++){
+    p[i*3+1] -= dt * (0.6 + (i%7)*0.12);
+    if(p[i*3+1] < -2) p[i*3+1] = 30;
+  }
+  sg.attributes.position.needsUpdate = true;
+
+  controls.update();
+  composer.render();
+}
+animate();
+
+/* ---------- 自适应 ---------- */
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+});
+</script>
+
+<script>
+  // 模块加载失败提示
+  setTimeout(()=>{
+    if(!document.querySelector('canvas')) document.getElementById('err').style.display='grid';
+  }, 8000);
+</script>
+</body>
+</html>
